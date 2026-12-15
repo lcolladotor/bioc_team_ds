@@ -596,14 +596,24 @@ code span.wa { color: #60a0b0; font-weight: bold; font-style: italic; } /* Warni
 <ul>
 <li><code>/dcs04/lieber/lcolladotor/_jhpce_org_LIBD001/update_permissions_spatialteam.sh</code>
 <ul>
-<li>Usage: <code>sh /dcs04/lieber/lcolladotor/_jhpce_org_LIBD001/update_permissions_spatialteam.sh /dcs04/lieber/yourTeam/someProject_LIBDcode/yourRepository</code></li>
+<li>Usage: <code>bash /dcs04/lieber/lcolladotor/_jhpce_org_LIBD001/update_permissions_spatialteam.sh /dcs04/lieber/yourTeam/someProject_LIBDcode/yourRepository</code></li>
 </ul></li>
 <li><code>/dcs04/lieber/lcolladotor/_jhpce_org_LIBD001/update_permissions_moods.sh</code>
 <ul>
-<li>Usage: <code>sh /dcs04/lieber/lcolladotor/_jhpce_org_LIBD001/update_permissions_moods.sh /dcs04/lieber/yourTeam/someProject_LIBDcode/yourRepository</code></li>
+<li>Usage: <code>bash /dcs04/lieber/lcolladotor/_jhpce_org_LIBD001/update_permissions_moods.sh /dcs04/lieber/yourTeam/someProject_LIBDcode/yourRepository</code></li>
 </ul></li>
 </ul>
-<p>A very <strong>common problem arises from copying files to JHPCE</strong> (for example, through Cyberduck), as copying files doesn’t respect the ACL settings we specify. This also happens when you move file around at JHPCE using <code>mv</code> that already existed. So after uploading a file or moving it with <code>mv</code>, you will likely need to re-run these permission scripts.</p>
+<p>Run these scripts from a compute node (for example, after <code>srun --pty bash</code>), since the login nodes lack the <code>nfs4_setfacl</code> and <code>nfs4_getfacl</code> commands.</p>
+<p>In November 2026, Jeffrey Tunison from JHPCE suggested a more efficient approach, since <code>/dcs04</code> is often busy and slow. Our older scripts ran <code>find</code> three times per user group, and each <code>find</code> launched <code>nfs4_setfacl</code> once per file or directory. The scripts below instead:</p>
+<ul>
+<li>walk the directory tree only once, with <code>find ... -exec sh -c '...' sh {} +</code>, which passes many files at a time to a small shell loop;</li>
+<li>give each file or directory all its ACL entries in a single <code>nfs4_setfacl</code> call, since <code>nfs4_setfacl -a</code> and <code>nfs4_setfacl -x</code> accept a comma-separated list of ACL entries;</li>
+<li>change the group (<code>chgrp</code>) and set the group sticky bit (<code>chmod g+s</code>) in that same pass. <code>chgrp</code> has to come before <code>chmod g+s</code>, since changing the group clears the group sticky bit;</li>
+<li>skip symbolic links, whose permissions don’t matter and that produce errors when they are broken;</li>
+<li>check for the <code>nfs4_setfacl</code> command instead of <code>$HOSTNAME</code>, since <code>srun</code> passes the login node’s <code>$HOSTNAME</code> to the compute node.</li>
+</ul>
+<p>Adding an ACL entry that already exists does not duplicate it, so you can re-run these scripts safely. To adapt them to other user groups, edit the <code>RWX_GROUPS</code> (and <code>RX_GROUPS</code>) variables and the list of groups used for <code>chgrp</code>.</p>
+<p>A very <strong>common problem arises from copying files to JHPCE</strong> (for example, through Cyberduck), as copying files doesn’t respect the ACL settings we specify. This also happens when you move files around at JHPCE using <code>mv</code>, or copy them with <code>rsync -a</code> or <code>cp -p</code>, which keep the original permissions and group. So after uploading a file or moving it with <code>mv</code>, you will likely need to re-run these permission scripts.</p>
 <div id="spatialteam-example" class="section level4 hasAnchor" number="14.3.2.1">
 <h4><span class="header-section-number">14.3.2.1</span> spatialteam example<a href="organizing-your-work.html#spatialteam-example" class="anchor-section" aria-label="Anchor link to header"></a></h4>
 <ul>
@@ -611,190 +621,192 @@ code span.wa { color: #60a0b0; font-weight: bold; font-style: italic; } /* Warni
 </ul>
 <div class="sourceCode" id="cb8"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb8-1"><a href="organizing-your-work.html#cb8-1" tabindex="-1"></a><span class="co">#!/bin/bash</span></span>
 <span id="cb8-2"><a href="organizing-your-work.html#cb8-2" tabindex="-1"></a></span>
-<span id="cb8-3"><a href="organizing-your-work.html#cb8-3" tabindex="-1"></a><span class="bu">echo</span> <span class="st">&quot;**** Updating permissions for </span><span class="va">$1</span><span class="st"> ****&quot;</span></span>
-<span id="cb8-4"><a href="organizing-your-work.html#cb8-4" tabindex="-1"></a><span class="fu">date</span></span>
-<span id="cb8-5"><a href="organizing-your-work.html#cb8-5" tabindex="-1"></a><span class="bu">echo</span> <span class="st">&quot;&quot;</span></span>
-<span id="cb8-6"><a href="organizing-your-work.html#cb8-6" tabindex="-1"></a></span>
-<span id="cb8-7"><a href="organizing-your-work.html#cb8-7" tabindex="-1"></a><span class="cf">if</span> <span class="kw">[[</span> <span class="va">$HOSTNAME</span> <span class="ot">==</span> compute-<span class="pp">*</span> <span class="kw">]]</span> <span class="kw">||</span> <span class="kw">[[</span> <span class="va">$HOSTNAME</span> <span class="ot">==</span> transfer-<span class="pp">*</span> <span class="kw">]];</span> <span class="cf">then</span></span>
-<span id="cb8-8"><a href="organizing-your-work.html#cb8-8" tabindex="-1"></a>    <span class="bu">echo</span> <span class="st">&quot;**** Note that warning/error messages are expected for files and directories that you are not the owner of.&quot;</span></span>
-<span id="cb8-9"><a href="organizing-your-work.html#cb8-9" tabindex="-1"></a>    <span class="bu">echo</span> <span class="st">&quot;The expected warning/error messages are: &quot;</span></span>
-<span id="cb8-10"><a href="organizing-your-work.html#cb8-10" tabindex="-1"></a>    <span class="bu">echo</span> <span class="st">&quot;    &#39;chgrp: changing group of ‘some_JHPCE_file_path’: Operation not permitted&#39;&quot;</span></span>
-<span id="cb8-11"><a href="organizing-your-work.html#cb8-11" tabindex="-1"></a>    <span class="bu">echo</span> <span class="st">&quot; or &#39;chmod: changing permissions of ‘some_JHPCE_file_path’: Operation not permitted&#39;.&quot;</span></span>
-<span id="cb8-12"><a href="organizing-your-work.html#cb8-12" tabindex="-1"></a>    <span class="bu">echo</span> <span class="st">&quot;If for many files you are not the owner (creator of), you will get lots of these warning/error messages, this is expected!&quot;</span></span>
-<span id="cb8-13"><a href="organizing-your-work.html#cb8-13" tabindex="-1"></a>    <span class="bu">echo</span> <span class="st">&quot;Error or warnings with another syntax are likely real. ****&quot;</span></span>
-<span id="cb8-14"><a href="organizing-your-work.html#cb8-14" tabindex="-1"></a>    <span class="bu">echo</span> <span class="st">&quot;&quot;</span></span>
-<span id="cb8-15"><a href="organizing-your-work.html#cb8-15" tabindex="-1"></a>    <span class="bu">echo</span> <span class="st">&quot;You will need to re-run this script anytime you upload files to JHPCE through Cyberduck / WinSCP as they break the ACLs.&quot;</span></span>
-<span id="cb8-16"><a href="organizing-your-work.html#cb8-16" tabindex="-1"></a>    <span class="bu">echo</span> <span class="st">&quot;Every new team member on a given project will likely also need to run this script once.&quot;</span></span>
-<span id="cb8-17"><a href="organizing-your-work.html#cb8-17" tabindex="-1"></a>    <span class="bu">echo</span> <span class="st">&quot;&quot;</span></span>
-<span id="cb8-18"><a href="organizing-your-work.html#cb8-18" tabindex="-1"></a>    <span class="bu">echo</span> <span class="st">&quot;For more details about setting permissions at JHPCE using ACLs, please check https://lcolladotor.github.io/bioc_team_ds/organizing-your-work.html#setting-jhpce-file-permissions.&quot;</span></span>
-<span id="cb8-19"><a href="organizing-your-work.html#cb8-19" tabindex="-1"></a>    <span class="bu">echo</span> <span class="st">&quot;&quot;</span></span>
-<span id="cb8-20"><a href="organizing-your-work.html#cb8-20" tabindex="-1"></a>    <span class="bu">echo</span> <span class="st">&quot;This message will be displayed for 90 seconds before the script proceeds.&quot;</span></span>
-<span id="cb8-21"><a href="organizing-your-work.html#cb8-21" tabindex="-1"></a>    <span class="bu">echo</span> <span class="st">&quot;That way you will have time enough to read it and/or copy it.&quot;</span></span>
-<span id="cb8-22"><a href="organizing-your-work.html#cb8-22" tabindex="-1"></a>    <span class="fu">sleep</span> 90</span>
-<span id="cb8-23"><a href="organizing-your-work.html#cb8-23" tabindex="-1"></a>    </span>
-<span id="cb8-24"><a href="organizing-your-work.html#cb8-24" tabindex="-1"></a>    <span class="bu">echo</span> <span class="st">&quot;&quot;</span></span>
-<span id="cb8-25"><a href="organizing-your-work.html#cb8-25" tabindex="-1"></a>    <span class="bu">echo</span> <span class="st">&quot;**** Setting read (R), write (W), and execute (X) permissions for hickslab ****&quot;</span></span>
-<span id="cb8-26"><a href="organizing-your-work.html#cb8-26" tabindex="-1"></a>    <span class="fu">sleep</span> 5</span>
-<span id="cb8-27"><a href="organizing-your-work.html#cb8-27" tabindex="-1"></a>    <span class="fu">date</span></span>
-<span id="cb8-28"><a href="organizing-your-work.html#cb8-28" tabindex="-1"></a>    </span>
-<span id="cb8-29"><a href="organizing-your-work.html#cb8-29" tabindex="-1"></a>    <span class="fu">find</span> <span class="va">${1}</span> <span class="at">-user</span> <span class="va">${USER}</span> <span class="at">-type</span> d <span class="at">-exec</span> nfs4_setfacl <span class="at">-a</span> <span class="st">&quot;A:g:hickslab@cm.cluster:RWX&quot;</span> {} <span class="dt">\;</span></span>
-<span id="cb8-30"><a href="organizing-your-work.html#cb8-30" tabindex="-1"></a>    <span class="fu">find</span> <span class="va">${1}</span> <span class="at">-user</span> <span class="va">${USER}</span> <span class="at">-type</span> d <span class="at">-exec</span> nfs4_setfacl <span class="at">-a</span> <span class="st">&quot;A:gfdi:hickslab@cm.cluster:RWX&quot;</span> {} <span class="dt">\;</span></span>
-<span id="cb8-31"><a href="organizing-your-work.html#cb8-31" tabindex="-1"></a>    <span class="fu">find</span> <span class="va">${1}</span> <span class="at">-user</span> <span class="va">${USER}</span> <span class="at">-type</span> f <span class="at">-exec</span> nfs4_setfacl <span class="at">-a</span> <span class="st">&quot;A:g:hickslab@cm.cluster:RW&quot;</span> {} <span class="dt">\;</span></span>
-<span id="cb8-32"><a href="organizing-your-work.html#cb8-32" tabindex="-1"></a>    </span>
-<span id="cb8-33"><a href="organizing-your-work.html#cb8-33" tabindex="-1"></a>    <span class="bu">echo</span> <span class="st">&quot;&quot;</span></span>
-<span id="cb8-34"><a href="organizing-your-work.html#cb8-34" tabindex="-1"></a>    <span class="bu">echo</span> <span class="st">&quot;**** Setting read (R), write (W), and execute (X) permissions for lieber_lcolladotor ****&quot;</span></span>
-<span id="cb8-35"><a href="organizing-your-work.html#cb8-35" tabindex="-1"></a>    <span class="fu">sleep</span> 5</span>
-<span id="cb8-36"><a href="organizing-your-work.html#cb8-36" tabindex="-1"></a>    <span class="fu">date</span></span>
-<span id="cb8-37"><a href="organizing-your-work.html#cb8-37" tabindex="-1"></a>    </span>
-<span id="cb8-38"><a href="organizing-your-work.html#cb8-38" tabindex="-1"></a>    <span class="fu">find</span> <span class="va">${1}</span> <span class="at">-user</span> <span class="va">${USER}</span> <span class="at">-type</span> d <span class="at">-exec</span> nfs4_setfacl <span class="at">-a</span> <span class="st">&quot;A:g:lieber_lcolladotor@cm.cluster:RWX&quot;</span> {} <span class="dt">\;</span></span>
-<span id="cb8-39"><a href="organizing-your-work.html#cb8-39" tabindex="-1"></a>    <span class="fu">find</span> <span class="va">${1}</span> <span class="at">-user</span> <span class="va">${USER}</span> <span class="at">-type</span> d <span class="at">-exec</span> nfs4_setfacl <span class="at">-a</span> <span class="st">&quot;A:gfdi:lieber_lcolladotor@cm.cluster:RWX&quot;</span> {} <span class="dt">\;</span></span>
-<span id="cb8-40"><a href="organizing-your-work.html#cb8-40" tabindex="-1"></a>    <span class="fu">find</span> <span class="va">${1}</span> <span class="at">-user</span> <span class="va">${USER}</span> <span class="at">-type</span> f <span class="at">-exec</span> nfs4_setfacl <span class="at">-a</span> <span class="st">&quot;A:g:lieber_lcolladotor@cm.cluster:RW&quot;</span> {} <span class="dt">\;</span></span>
-<span id="cb8-41"><a href="organizing-your-work.html#cb8-41" tabindex="-1"></a>    </span>
-<span id="cb8-42"><a href="organizing-your-work.html#cb8-42" tabindex="-1"></a>    <span class="bu">echo</span> <span class="st">&quot;&quot;</span></span>
-<span id="cb8-43"><a href="organizing-your-work.html#cb8-43" tabindex="-1"></a>    <span class="bu">echo</span> <span class="st">&quot;**** Setting read (R), write (W), and execute (X) permissions for lieber_marmaypag ****&quot;</span></span>
-<span id="cb8-44"><a href="organizing-your-work.html#cb8-44" tabindex="-1"></a>    <span class="fu">sleep</span> 5</span>
-<span id="cb8-45"><a href="organizing-your-work.html#cb8-45" tabindex="-1"></a>    <span class="fu">date</span></span>
-<span id="cb8-46"><a href="organizing-your-work.html#cb8-46" tabindex="-1"></a>    </span>
-<span id="cb8-47"><a href="organizing-your-work.html#cb8-47" tabindex="-1"></a>    <span class="fu">find</span> <span class="va">${1}</span> <span class="at">-user</span> <span class="va">${USER}</span> <span class="at">-type</span> d <span class="at">-exec</span> nfs4_setfacl <span class="at">-a</span> <span class="st">&quot;A:g:lieber_marmaypag@cm.cluster:RWX&quot;</span> {} <span class="dt">\;</span></span>
-<span id="cb8-48"><a href="organizing-your-work.html#cb8-48" tabindex="-1"></a>    <span class="fu">find</span> <span class="va">${1}</span> <span class="at">-user</span> <span class="va">${USER}</span> <span class="at">-type</span> d <span class="at">-exec</span> nfs4_setfacl <span class="at">-a</span> <span class="st">&quot;A:gfdi:lieber_marmaypag@cm.cluster:RWX&quot;</span> {} <span class="dt">\;</span></span>
-<span id="cb8-49"><a href="organizing-your-work.html#cb8-49" tabindex="-1"></a>    <span class="fu">find</span> <span class="va">${1}</span> <span class="at">-user</span> <span class="va">${USER}</span> <span class="at">-type</span> f <span class="at">-exec</span> nfs4_setfacl <span class="at">-a</span> <span class="st">&quot;A:g:lieber_marmaypag@cm.cluster:RW&quot;</span> {} <span class="dt">\;</span></span>
-<span id="cb8-50"><a href="organizing-your-work.html#cb8-50" tabindex="-1"></a>    </span>
-<span id="cb8-51"><a href="organizing-your-work.html#cb8-51" tabindex="-1"></a>    <span class="co">## To move away from lieber_jaffe</span></span>
-<span id="cb8-52"><a href="organizing-your-work.html#cb8-52" tabindex="-1"></a>    <span class="bu">echo</span> <span class="st">&quot;&quot;</span></span>
-<span id="cb8-53"><a href="organizing-your-work.html#cb8-53" tabindex="-1"></a>    <span class="cf">if</span> <span class="fu">getent</span> group lieber_lcolladotor <span class="kw">|</span> <span class="fu">grep</span> <span class="at">-q</span> <span class="st">&quot;\b</span><span class="va">${USER}</span><span class="st">\b&quot;</span><span class="kw">;</span> <span class="cf">then</span></span>
-<span id="cb8-54"><a href="organizing-your-work.html#cb8-54" tabindex="-1"></a>        <span class="bu">echo</span> <span class="st">&quot;**** Running chgrp lieber_lcolladotor ****&quot;</span></span>
-<span id="cb8-55"><a href="organizing-your-work.html#cb8-55" tabindex="-1"></a>        <span class="fu">sleep</span> 5</span>
-<span id="cb8-56"><a href="organizing-your-work.html#cb8-56" tabindex="-1"></a>        <span class="fu">date</span></span>
-<span id="cb8-57"><a href="organizing-your-work.html#cb8-57" tabindex="-1"></a>        <span class="fu">chgrp</span> lieber_lcolladotor <span class="at">-R</span> <span class="va">${1}</span></span>
-<span id="cb8-58"><a href="organizing-your-work.html#cb8-58" tabindex="-1"></a>    <span class="cf">elif</span> <span class="fu">getent</span> group lieber_marmaypag <span class="kw">|</span> <span class="fu">grep</span> <span class="at">-q</span> <span class="st">&quot;\b</span><span class="va">${USER}</span><span class="st">\b&quot;</span><span class="kw">;</span> <span class="cf">then</span></span>
-<span id="cb8-59"><a href="organizing-your-work.html#cb8-59" tabindex="-1"></a>        <span class="bu">echo</span> <span class="st">&quot;**** Running chgrp lieber_marmaypag ****&quot;</span></span>
-<span id="cb8-60"><a href="organizing-your-work.html#cb8-60" tabindex="-1"></a>        <span class="fu">sleep</span> 5</span>
-<span id="cb8-61"><a href="organizing-your-work.html#cb8-61" tabindex="-1"></a>        <span class="fu">date</span></span>
-<span id="cb8-62"><a href="organizing-your-work.html#cb8-62" tabindex="-1"></a>        <span class="fu">chgrp</span> lieber_marmaypag <span class="at">-R</span> <span class="va">${1}</span></span>
-<span id="cb8-63"><a href="organizing-your-work.html#cb8-63" tabindex="-1"></a>    <span class="cf">elif</span> <span class="fu">getent</span> group hickslab <span class="kw">|</span> <span class="fu">grep</span> <span class="at">-q</span> <span class="st">&quot;\b</span><span class="va">${USER}</span><span class="st">\b&quot;</span><span class="kw">;</span> <span class="cf">then</span></span>
-<span id="cb8-64"><a href="organizing-your-work.html#cb8-64" tabindex="-1"></a>        <span class="bu">echo</span> <span class="st">&quot;**** Running chgrp hickslab ****&quot;</span></span>
-<span id="cb8-65"><a href="organizing-your-work.html#cb8-65" tabindex="-1"></a>        <span class="fu">sleep</span> 5</span>
-<span id="cb8-66"><a href="organizing-your-work.html#cb8-66" tabindex="-1"></a>        <span class="fu">date</span></span>
-<span id="cb8-67"><a href="organizing-your-work.html#cb8-67" tabindex="-1"></a>        <span class="fu">chgrp</span> hickslab <span class="at">-R</span> <span class="va">${1}</span></span>
-<span id="cb8-68"><a href="organizing-your-work.html#cb8-68" tabindex="-1"></a>    <span class="cf">else</span></span>
-<span id="cb8-69"><a href="organizing-your-work.html#cb8-69" tabindex="-1"></a>        <span class="bu">echo</span> <span class="st">&quot;**** Skipping chgrp step ****&quot;</span></span>
-<span id="cb8-70"><a href="organizing-your-work.html#cb8-70" tabindex="-1"></a>    <span class="cf">fi</span></span>
-<span id="cb8-71"><a href="organizing-your-work.html#cb8-71" tabindex="-1"></a>    </span>
-<span id="cb8-72"><a href="organizing-your-work.html#cb8-72" tabindex="-1"></a>    <span class="co">## For setting the group sticky bit</span></span>
-<span id="cb8-73"><a href="organizing-your-work.html#cb8-73" tabindex="-1"></a>    <span class="bu">echo</span> <span class="st">&quot;&quot;</span></span>
-<span id="cb8-74"><a href="organizing-your-work.html#cb8-74" tabindex="-1"></a>    <span class="bu">echo</span> <span class="st">&quot;**** Setting the group sticky bit ****&quot;</span></span>
-<span id="cb8-75"><a href="organizing-your-work.html#cb8-75" tabindex="-1"></a>    <span class="fu">sleep</span> 5</span>
-<span id="cb8-76"><a href="organizing-your-work.html#cb8-76" tabindex="-1"></a>    <span class="fu">date</span></span>
-<span id="cb8-77"><a href="organizing-your-work.html#cb8-77" tabindex="-1"></a>    <span class="fu">find</span> <span class="va">${1}</span> <span class="at">-user</span> <span class="va">${USER}</span> <span class="at">-type</span> d <span class="kw">|</span> <span class="fu">xargs</span> chmod g+s</span>
-<span id="cb8-78"><a href="organizing-your-work.html#cb8-78" tabindex="-1"></a>    </span>
-<span id="cb8-79"><a href="organizing-your-work.html#cb8-79" tabindex="-1"></a>    <span class="co">## Check settings</span></span>
-<span id="cb8-80"><a href="organizing-your-work.html#cb8-80" tabindex="-1"></a>    <span class="bu">echo</span> <span class="st">&quot;&quot;</span></span>
-<span id="cb8-81"><a href="organizing-your-work.html#cb8-81" tabindex="-1"></a>    <span class="bu">echo</span> <span class="st">&quot;**** Checking the nfs4 (ACLs) settings ****&quot;</span></span>
-<span id="cb8-82"><a href="organizing-your-work.html#cb8-82" tabindex="-1"></a>    <span class="fu">sleep</span> 5</span>
-<span id="cb8-83"><a href="organizing-your-work.html#cb8-83" tabindex="-1"></a>    <span class="fu">date</span></span>
-<span id="cb8-84"><a href="organizing-your-work.html#cb8-84" tabindex="-1"></a>    <span class="ex">nfs4_getfacl</span> <span class="va">${1}</span></span>
-<span id="cb8-85"><a href="organizing-your-work.html#cb8-85" tabindex="-1"></a><span class="cf">else</span></span>
-<span id="cb8-86"><a href="organizing-your-work.html#cb8-86" tabindex="-1"></a>    <span class="bu">echo</span> <span class="st">&quot;**** This script can only work on a compute node. It does not work on a login node since it does not have access to the nfs4_setfacl and nfs4_getfacl commands.****&quot;</span></span>
-<span id="cb8-87"><a href="organizing-your-work.html#cb8-87" tabindex="-1"></a><span class="cf">fi</span></span></code></pre></div>
+<span id="cb8-3"><a href="organizing-your-work.html#cb8-3" tabindex="-1"></a><span class="co">## Usage: bash update_permissions_spatialteam.sh /dcs04/lieber/yourTeam/someProject_LIBDcode/yourRepository</span></span>
+<span id="cb8-4"><a href="organizing-your-work.html#cb8-4" tabindex="-1"></a><span class="co">##</span></span>
+<span id="cb8-5"><a href="organizing-your-work.html#cb8-5" tabindex="-1"></a><span class="co">## This script walks the directory tree only once (find ... -exec ... {} +),</span></span>
+<span id="cb8-6"><a href="organizing-your-work.html#cb8-6" tabindex="-1"></a><span class="co">## as suggested by Jeffrey Tunison from JHPCE in November 2026, since /dcs04</span></span>
+<span id="cb8-7"><a href="organizing-your-work.html#cb8-7" tabindex="-1"></a><span class="co">## is often busy and slow. Each file or directory gets all its ACL entries in a</span></span>
+<span id="cb8-8"><a href="organizing-your-work.html#cb8-8" tabindex="-1"></a><span class="co">## single nfs4_setfacl call. Adding an ACL entry that already exists does not</span></span>
+<span id="cb8-9"><a href="organizing-your-work.html#cb8-9" tabindex="-1"></a><span class="co">## duplicate it, so you can re-run this script safely.</span></span>
+<span id="cb8-10"><a href="organizing-your-work.html#cb8-10" tabindex="-1"></a></span>
+<span id="cb8-11"><a href="organizing-your-work.html#cb8-11" tabindex="-1"></a><span class="cf">if</span> <span class="kw">[[</span> <span class="va">$#</span> <span class="ot">-ne</span> 1 <span class="kw">||</span> <span class="ot">!</span> <span class="ot">-d</span> <span class="st">&quot;</span><span class="va">$1</span><span class="st">&quot;</span> <span class="kw">]];</span> <span class="cf">then</span></span>
+<span id="cb8-12"><a href="organizing-your-work.html#cb8-12" tabindex="-1"></a>    <span class="bu">echo</span> <span class="st">&quot;Usage: bash update_permissions_spatialteam.sh /path/to/a/directory&quot;</span></span>
+<span id="cb8-13"><a href="organizing-your-work.html#cb8-13" tabindex="-1"></a>    <span class="bu">echo</span> <span class="st">&quot;It needs exactly one existing directory. Exiting...&quot;</span></span>
+<span id="cb8-14"><a href="organizing-your-work.html#cb8-14" tabindex="-1"></a>    <span class="bu">exit</span> 1</span>
+<span id="cb8-15"><a href="organizing-your-work.html#cb8-15" tabindex="-1"></a><span class="cf">fi</span></span>
+<span id="cb8-16"><a href="organizing-your-work.html#cb8-16" tabindex="-1"></a></span>
+<span id="cb8-17"><a href="organizing-your-work.html#cb8-17" tabindex="-1"></a><span class="bu">echo</span> <span class="st">&quot;**** Updating permissions for </span><span class="va">$1</span><span class="st"> ****&quot;</span></span>
+<span id="cb8-18"><a href="organizing-your-work.html#cb8-18" tabindex="-1"></a><span class="fu">date</span></span>
+<span id="cb8-19"><a href="organizing-your-work.html#cb8-19" tabindex="-1"></a><span class="bu">echo</span> <span class="st">&quot;&quot;</span></span>
+<span id="cb8-20"><a href="organizing-your-work.html#cb8-20" tabindex="-1"></a></span>
+<span id="cb8-21"><a href="organizing-your-work.html#cb8-21" tabindex="-1"></a><span class="co">## $HOSTNAME is inherited from the login node when using srun, so we check for</span></span>
+<span id="cb8-22"><a href="organizing-your-work.html#cb8-22" tabindex="-1"></a><span class="co">## the nfs4_setfacl command instead</span></span>
+<span id="cb8-23"><a href="organizing-your-work.html#cb8-23" tabindex="-1"></a><span class="cf">if</span> <span class="ot">! </span><span class="bu">command</span> <span class="at">-v</span> nfs4_setfacl <span class="op">&gt;</span> /dev/null<span class="kw">;</span> <span class="cf">then</span></span>
+<span id="cb8-24"><a href="organizing-your-work.html#cb8-24" tabindex="-1"></a>    <span class="bu">echo</span> <span class="st">&quot;**** This script can only work on a compute node. It does not work on a login node since it does not have access to the nfs4_setfacl and nfs4_getfacl commands.****&quot;</span></span>
+<span id="cb8-25"><a href="organizing-your-work.html#cb8-25" tabindex="-1"></a>    <span class="bu">exit</span> 1</span>
+<span id="cb8-26"><a href="organizing-your-work.html#cb8-26" tabindex="-1"></a><span class="cf">fi</span></span>
+<span id="cb8-27"><a href="organizing-your-work.html#cb8-27" tabindex="-1"></a></span>
+<span id="cb8-28"><a href="organizing-your-work.html#cb8-28" tabindex="-1"></a><span class="bu">echo</span> <span class="st">&quot;**** Note that only files and directories that you are the owner of are changed.&quot;</span></span>
+<span id="cb8-29"><a href="organizing-your-work.html#cb8-29" tabindex="-1"></a><span class="bu">echo</span> <span class="st">&quot;You will need to re-run this script anytime you upload files to JHPCE through Cyberduck / WinSCP, or copy them with &#39;rsync -a&#39; or &#39;cp -p&#39;, as they break the ACLs.&quot;</span></span>
+<span id="cb8-30"><a href="organizing-your-work.html#cb8-30" tabindex="-1"></a><span class="bu">echo</span> <span class="st">&quot;Every new team member on a given project will likely also need to run this script once.&quot;</span></span>
+<span id="cb8-31"><a href="organizing-your-work.html#cb8-31" tabindex="-1"></a><span class="bu">echo</span> <span class="st">&quot;&quot;</span></span>
+<span id="cb8-32"><a href="organizing-your-work.html#cb8-32" tabindex="-1"></a><span class="bu">echo</span> <span class="st">&quot;For more details about setting permissions at JHPCE using ACLs, please check https://lcolladotor.github.io/bioc_team_ds/organizing-your-work.html#setting-jhpce-file-permissions.&quot;</span></span>
+<span id="cb8-33"><a href="organizing-your-work.html#cb8-33" tabindex="-1"></a><span class="bu">echo</span> <span class="st">&quot;&quot;</span></span>
+<span id="cb8-34"><a href="organizing-your-work.html#cb8-34" tabindex="-1"></a><span class="bu">echo</span> <span class="st">&quot;This message will be displayed for 90 seconds before the script proceeds.&quot;</span></span>
+<span id="cb8-35"><a href="organizing-your-work.html#cb8-35" tabindex="-1"></a><span class="bu">echo</span> <span class="st">&quot;That way you will have time enough to read it and/or copy it.&quot;</span></span>
+<span id="cb8-36"><a href="organizing-your-work.html#cb8-36" tabindex="-1"></a><span class="fu">sleep</span> 90</span>
+<span id="cb8-37"><a href="organizing-your-work.html#cb8-37" tabindex="-1"></a></span>
+<span id="cb8-38"><a href="organizing-your-work.html#cb8-38" tabindex="-1"></a><span class="co">## User groups with read (R), write (W), and execute (X) permissions</span></span>
+<span id="cb8-39"><a href="organizing-your-work.html#cb8-39" tabindex="-1"></a><span class="va">RWX_GROUPS</span><span class="op">=</span><span class="st">&quot;hickslab lieber_lcolladotor lieber_marmaypag&quot;</span></span>
+<span id="cb8-40"><a href="organizing-your-work.html#cb8-40" tabindex="-1"></a></span>
+<span id="cb8-41"><a href="organizing-your-work.html#cb8-41" tabindex="-1"></a><span class="co">## Directories get access (A:g) and inheritable (A:gfdi) ACL entries, while</span></span>
+<span id="cb8-42"><a href="organizing-your-work.html#cb8-42" tabindex="-1"></a><span class="co">## files only get access entries</span></span>
+<span id="cb8-43"><a href="organizing-your-work.html#cb8-43" tabindex="-1"></a><span class="va">DIR_ACES</span><span class="op">=</span><span class="st">&quot;&quot;</span></span>
+<span id="cb8-44"><a href="organizing-your-work.html#cb8-44" tabindex="-1"></a><span class="va">FILE_ACES</span><span class="op">=</span><span class="st">&quot;&quot;</span></span>
+<span id="cb8-45"><a href="organizing-your-work.html#cb8-45" tabindex="-1"></a><span class="cf">for</span> group <span class="kw">in</span> <span class="va">${RWX_GROUPS}</span><span class="kw">;</span> <span class="cf">do</span></span>
+<span id="cb8-46"><a href="organizing-your-work.html#cb8-46" tabindex="-1"></a>    <span class="va">DIR_ACES</span><span class="op">=</span><span class="st">&quot;</span><span class="va">${DIR_ACES</span><span class="op">:+</span><span class="va">${DIR_ACES}</span>,<span class="va">}</span><span class="st">A:g:</span><span class="va">${group}</span><span class="st">@cm.cluster:RWX,A:gfdi:</span><span class="va">${group}</span><span class="st">@cm.cluster:RWX&quot;</span></span>
+<span id="cb8-47"><a href="organizing-your-work.html#cb8-47" tabindex="-1"></a>    <span class="va">FILE_ACES</span><span class="op">=</span><span class="st">&quot;</span><span class="va">${FILE_ACES</span><span class="op">:+</span><span class="va">${FILE_ACES}</span>,<span class="va">}</span><span class="st">A:g:</span><span class="va">${group}</span><span class="st">@cm.cluster:RW&quot;</span></span>
+<span id="cb8-48"><a href="organizing-your-work.html#cb8-48" tabindex="-1"></a><span class="cf">done</span></span>
+<span id="cb8-49"><a href="organizing-your-work.html#cb8-49" tabindex="-1"></a></span>
+<span id="cb8-50"><a href="organizing-your-work.html#cb8-50" tabindex="-1"></a><span class="co">## To move away from lieber_jaffe: use the first of these groups you belong to</span></span>
+<span id="cb8-51"><a href="organizing-your-work.html#cb8-51" tabindex="-1"></a><span class="va">GROUP_OWNER</span><span class="op">=</span><span class="st">&quot;&quot;</span></span>
+<span id="cb8-52"><a href="organizing-your-work.html#cb8-52" tabindex="-1"></a><span class="cf">for</span> group <span class="kw">in</span> lieber_lcolladotor lieber_marmaypag hickslab<span class="kw">;</span> <span class="cf">do</span></span>
+<span id="cb8-53"><a href="organizing-your-work.html#cb8-53" tabindex="-1"></a>    <span class="cf">if</span> <span class="fu">getent</span> group <span class="st">&quot;</span><span class="va">${group}</span><span class="st">&quot;</span> <span class="kw">|</span> <span class="fu">grep</span> <span class="at">-q</span> <span class="st">&quot;\b</span><span class="va">${USER}</span><span class="st">\b&quot;</span><span class="kw">;</span> <span class="cf">then</span></span>
+<span id="cb8-54"><a href="organizing-your-work.html#cb8-54" tabindex="-1"></a>        <span class="va">GROUP_OWNER</span><span class="op">=</span><span class="st">&quot;</span><span class="va">${group}</span><span class="st">&quot;</span></span>
+<span id="cb8-55"><a href="organizing-your-work.html#cb8-55" tabindex="-1"></a>        <span class="cf">break</span></span>
+<span id="cb8-56"><a href="organizing-your-work.html#cb8-56" tabindex="-1"></a>    <span class="cf">fi</span></span>
+<span id="cb8-57"><a href="organizing-your-work.html#cb8-57" tabindex="-1"></a><span class="cf">done</span></span>
+<span id="cb8-58"><a href="organizing-your-work.html#cb8-58" tabindex="-1"></a><span class="bu">export</span> <span class="va">DIR_ACES</span> <span class="va">FILE_ACES</span> <span class="va">GROUP_OWNER</span></span>
+<span id="cb8-59"><a href="organizing-your-work.html#cb8-59" tabindex="-1"></a></span>
+<span id="cb8-60"><a href="organizing-your-work.html#cb8-60" tabindex="-1"></a><span class="bu">echo</span> <span class="st">&quot;&quot;</span></span>
+<span id="cb8-61"><a href="organizing-your-work.html#cb8-61" tabindex="-1"></a><span class="bu">echo</span> <span class="st">&quot;**** Setting the ACLs for </span><span class="va">${RWX_GROUPS}</span><span class="st">, the group (</span><span class="va">${GROUP_OWNER</span><span class="op">:-</span>unchanged<span class="va">}</span><span class="st">), and the group sticky bit ****&quot;</span></span>
+<span id="cb8-62"><a href="organizing-your-work.html#cb8-62" tabindex="-1"></a><span class="fu">date</span></span>
+<span id="cb8-63"><a href="organizing-your-work.html#cb8-63" tabindex="-1"></a><span class="co">## Symbolic links are skipped: their permissions do not matter and broken ones</span></span>
+<span id="cb8-64"><a href="organizing-your-work.html#cb8-64" tabindex="-1"></a><span class="co">## only produce errors</span></span>
+<span id="cb8-65"><a href="organizing-your-work.html#cb8-65" tabindex="-1"></a><span class="fu">find</span> <span class="st">&quot;</span><span class="va">$1</span><span class="st">&quot;</span> <span class="at">-user</span> <span class="st">&quot;</span><span class="va">${USER}</span><span class="st">&quot;</span> ! <span class="at">-type</span> l <span class="at">-exec</span> sh <span class="at">-c</span> <span class="st">&#39;</span></span>
+<span id="cb8-66"><a href="organizing-your-work.html#cb8-66" tabindex="-1"></a><span class="st">    ## chgrp goes first since changing the group clears the group sticky bit</span></span>
+<span id="cb8-67"><a href="organizing-your-work.html#cb8-67" tabindex="-1"></a><span class="st">    if [ -n &quot;${GROUP_OWNER}&quot; ]; then</span></span>
+<span id="cb8-68"><a href="organizing-your-work.html#cb8-68" tabindex="-1"></a><span class="st">        chgrp &quot;${GROUP_OWNER}&quot; &quot;$@&quot;</span></span>
+<span id="cb8-69"><a href="organizing-your-work.html#cb8-69" tabindex="-1"></a><span class="st">    fi</span></span>
+<span id="cb8-70"><a href="organizing-your-work.html#cb8-70" tabindex="-1"></a><span class="st">    for item; do</span></span>
+<span id="cb8-71"><a href="organizing-your-work.html#cb8-71" tabindex="-1"></a><span class="st">        if [ -d &quot;$item&quot; ]; then</span></span>
+<span id="cb8-72"><a href="organizing-your-work.html#cb8-72" tabindex="-1"></a><span class="st">            nfs4_setfacl -a &quot;${DIR_ACES}&quot; &quot;$item&quot;</span></span>
+<span id="cb8-73"><a href="organizing-your-work.html#cb8-73" tabindex="-1"></a><span class="st">            chmod g+s &quot;$item&quot;</span></span>
+<span id="cb8-74"><a href="organizing-your-work.html#cb8-74" tabindex="-1"></a><span class="st">        else</span></span>
+<span id="cb8-75"><a href="organizing-your-work.html#cb8-75" tabindex="-1"></a><span class="st">            nfs4_setfacl -a &quot;${FILE_ACES}&quot; &quot;$item&quot;</span></span>
+<span id="cb8-76"><a href="organizing-your-work.html#cb8-76" tabindex="-1"></a><span class="st">        fi</span></span>
+<span id="cb8-77"><a href="organizing-your-work.html#cb8-77" tabindex="-1"></a><span class="st">    done</span></span>
+<span id="cb8-78"><a href="organizing-your-work.html#cb8-78" tabindex="-1"></a><span class="st">&#39;</span> sh {} +</span>
+<span id="cb8-79"><a href="organizing-your-work.html#cb8-79" tabindex="-1"></a></span>
+<span id="cb8-80"><a href="organizing-your-work.html#cb8-80" tabindex="-1"></a><span class="co">## Check settings</span></span>
+<span id="cb8-81"><a href="organizing-your-work.html#cb8-81" tabindex="-1"></a><span class="bu">echo</span> <span class="st">&quot;&quot;</span></span>
+<span id="cb8-82"><a href="organizing-your-work.html#cb8-82" tabindex="-1"></a><span class="bu">echo</span> <span class="st">&quot;**** Checking the nfs4 (ACLs) settings ****&quot;</span></span>
+<span id="cb8-83"><a href="organizing-your-work.html#cb8-83" tabindex="-1"></a><span class="fu">date</span></span>
+<span id="cb8-84"><a href="organizing-your-work.html#cb8-84" tabindex="-1"></a><span class="ex">nfs4_getfacl</span> <span class="st">&quot;</span><span class="va">$1</span><span class="st">&quot;</span></span></code></pre></div>
 </div>
 <div id="lieber_moods-example" class="section level4 hasAnchor" number="14.3.2.2">
 <h4><span class="header-section-number">14.3.2.2</span> lieber_moods example<a href="organizing-your-work.html#lieber_moods-example" class="anchor-section" aria-label="Anchor link to header"></a></h4>
 <ul>
 <li><code>/dcs04/lieber/lcolladotor/_jhpce_org_LIBD001/update_permissions_moods.sh</code></li>
 </ul>
+<p>This one also gives <code>lieber</code> read access and removes the ACL entries for <code>lieber_marmaypag</code>.</p>
 <div class="sourceCode" id="cb9"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb9-1"><a href="organizing-your-work.html#cb9-1" tabindex="-1"></a><span class="co">#!/bin/bash</span></span>
 <span id="cb9-2"><a href="organizing-your-work.html#cb9-2" tabindex="-1"></a></span>
-<span id="cb9-3"><a href="organizing-your-work.html#cb9-3" tabindex="-1"></a><span class="bu">echo</span> <span class="st">&quot;**** Updating permissions for </span><span class="va">$1</span><span class="st"> ****&quot;</span></span>
-<span id="cb9-4"><a href="organizing-your-work.html#cb9-4" tabindex="-1"></a><span class="fu">date</span></span>
-<span id="cb9-5"><a href="organizing-your-work.html#cb9-5" tabindex="-1"></a><span class="bu">echo</span> <span class="st">&quot;&quot;</span></span>
-<span id="cb9-6"><a href="organizing-your-work.html#cb9-6" tabindex="-1"></a></span>
-<span id="cb9-7"><a href="organizing-your-work.html#cb9-7" tabindex="-1"></a><span class="cf">if</span> <span class="kw">[[</span> <span class="va">$HOSTNAME</span> <span class="ot">==</span> compute-<span class="pp">*</span> <span class="kw">]]</span> <span class="kw">||</span> <span class="kw">[[</span> <span class="va">$HOSTNAME</span> <span class="ot">==</span> transfer-<span class="pp">*</span> <span class="kw">]];</span> <span class="cf">then</span></span>
-<span id="cb9-8"><a href="organizing-your-work.html#cb9-8" tabindex="-1"></a>    <span class="bu">echo</span> <span class="st">&quot;**** Note that warning/error messages are expected for files and directories that you are not the owner of.&quot;</span></span>
-<span id="cb9-9"><a href="organizing-your-work.html#cb9-9" tabindex="-1"></a>    <span class="bu">echo</span> <span class="st">&quot;The expected warning/error messages are: &quot;</span></span>
-<span id="cb9-10"><a href="organizing-your-work.html#cb9-10" tabindex="-1"></a>    <span class="bu">echo</span> <span class="st">&quot;    &#39;chgrp: changing group of ‘some_JHPCE_file_path’: Operation not permitted&#39;&quot;</span></span>
-<span id="cb9-11"><a href="organizing-your-work.html#cb9-11" tabindex="-1"></a>    <span class="bu">echo</span> <span class="st">&quot; or &#39;chmod: changing permissions of ‘some_JHPCE_file_path’: Operation not permitted&#39;.&quot;</span></span>
-<span id="cb9-12"><a href="organizing-your-work.html#cb9-12" tabindex="-1"></a>    <span class="bu">echo</span> <span class="st">&quot;If for many files you are not the owner (creator of), you will get lots of these warning/error messages, this is expected!&quot;</span></span>
-<span id="cb9-13"><a href="organizing-your-work.html#cb9-13" tabindex="-1"></a>    <span class="bu">echo</span> <span class="st">&quot;Error or warnings with another syntax are likely real. ****&quot;</span></span>
-<span id="cb9-14"><a href="organizing-your-work.html#cb9-14" tabindex="-1"></a>    <span class="bu">echo</span> <span class="st">&quot;&quot;</span></span>
-<span id="cb9-15"><a href="organizing-your-work.html#cb9-15" tabindex="-1"></a>    <span class="bu">echo</span> <span class="st">&quot;You will need to re-run this script anytime you upload files to JHPCE through Cyberduck / WinSCP as they break the ACLs.&quot;</span></span>
-<span id="cb9-16"><a href="organizing-your-work.html#cb9-16" tabindex="-1"></a>    <span class="bu">echo</span> <span class="st">&quot;Every new team member on a given project will likely also need to run this script once.&quot;</span></span>
-<span id="cb9-17"><a href="organizing-your-work.html#cb9-17" tabindex="-1"></a>    <span class="bu">echo</span> <span class="st">&quot;&quot;</span></span>
-<span id="cb9-18"><a href="organizing-your-work.html#cb9-18" tabindex="-1"></a>    <span class="bu">echo</span> <span class="st">&quot;For more details about setting permissions at JHPCE using ACLs, please check https://lcolladotor.github.io/bioc_team_ds/organizing-your-work.html#setting-jhpce-file-permissions.&quot;</span></span>
-<span id="cb9-19"><a href="organizing-your-work.html#cb9-19" tabindex="-1"></a>    <span class="bu">echo</span> <span class="st">&quot;&quot;</span></span>
-<span id="cb9-20"><a href="organizing-your-work.html#cb9-20" tabindex="-1"></a>    <span class="bu">echo</span> <span class="st">&quot;This message will be displayed for 90 seconds before the script proceeds.&quot;</span></span>
-<span id="cb9-21"><a href="organizing-your-work.html#cb9-21" tabindex="-1"></a>    <span class="bu">echo</span> <span class="st">&quot;That way you will have time enough to read it and/or copy it.&quot;</span></span>
-<span id="cb9-22"><a href="organizing-your-work.html#cb9-22" tabindex="-1"></a>    <span class="fu">sleep</span> 90</span>
-<span id="cb9-23"><a href="organizing-your-work.html#cb9-23" tabindex="-1"></a>    </span>
-<span id="cb9-24"><a href="organizing-your-work.html#cb9-24" tabindex="-1"></a>    <span class="bu">echo</span> <span class="st">&quot;&quot;</span></span>
-<span id="cb9-25"><a href="organizing-your-work.html#cb9-25" tabindex="-1"></a>    <span class="bu">echo</span> <span class="st">&quot;**** Setting read (R), write (W), and execute (X) permissions for lieber_moods ****&quot;</span></span>
-<span id="cb9-26"><a href="organizing-your-work.html#cb9-26" tabindex="-1"></a>    <span class="fu">sleep</span> 5</span>
-<span id="cb9-27"><a href="organizing-your-work.html#cb9-27" tabindex="-1"></a>    <span class="fu">date</span></span>
-<span id="cb9-28"><a href="organizing-your-work.html#cb9-28" tabindex="-1"></a></span>
-<span id="cb9-29"><a href="organizing-your-work.html#cb9-29" tabindex="-1"></a>    <span class="fu">find</span> <span class="va">${1}</span> <span class="at">-user</span> <span class="va">${USER}</span> <span class="at">-type</span> d <span class="at">-exec</span> nfs4_setfacl <span class="at">-a</span> <span class="st">&quot;A:g:lieber_moods@cm.cluster:RWX&quot;</span> {} <span class="dt">\;</span></span>
-<span id="cb9-30"><a href="organizing-your-work.html#cb9-30" tabindex="-1"></a>    <span class="fu">find</span> <span class="va">${1}</span> <span class="at">-user</span> <span class="va">${USER}</span> <span class="at">-type</span> d <span class="at">-exec</span> nfs4_setfacl <span class="at">-a</span> <span class="st">&quot;A:gfdi:lieber_moods@cm.cluster:RWX&quot;</span> {} <span class="dt">\;</span></span>
-<span id="cb9-31"><a href="organizing-your-work.html#cb9-31" tabindex="-1"></a>    <span class="fu">find</span> <span class="va">${1}</span> <span class="at">-user</span> <span class="va">${USER}</span> <span class="at">-type</span> f <span class="at">-exec</span> nfs4_setfacl <span class="at">-a</span> <span class="st">&quot;A:g:lieber_moods@cm.cluster:RW&quot;</span> {} <span class="dt">\;</span></span>
-<span id="cb9-32"><a href="organizing-your-work.html#cb9-32" tabindex="-1"></a>    </span>
-<span id="cb9-33"><a href="organizing-your-work.html#cb9-33" tabindex="-1"></a>    <span class="bu">echo</span> <span class="st">&quot;&quot;</span></span>
-<span id="cb9-34"><a href="organizing-your-work.html#cb9-34" tabindex="-1"></a>    <span class="bu">echo</span> <span class="st">&quot;**** Setting read (R), write (W), and execute (X) permissions for lieber_lcolladotor ****&quot;</span></span>
-<span id="cb9-35"><a href="organizing-your-work.html#cb9-35" tabindex="-1"></a>    <span class="fu">sleep</span> 5</span>
-<span id="cb9-36"><a href="organizing-your-work.html#cb9-36" tabindex="-1"></a>    <span class="fu">date</span></span>
-<span id="cb9-37"><a href="organizing-your-work.html#cb9-37" tabindex="-1"></a>    </span>
-<span id="cb9-38"><a href="organizing-your-work.html#cb9-38" tabindex="-1"></a>    <span class="fu">find</span> <span class="va">${1}</span> <span class="at">-user</span> <span class="va">${USER}</span> <span class="at">-type</span> d <span class="at">-exec</span> nfs4_setfacl <span class="at">-a</span> <span class="st">&quot;A:g:lieber_lcolladotor@cm.cluster:RWX&quot;</span> {} <span class="dt">\;</span></span>
-<span id="cb9-39"><a href="organizing-your-work.html#cb9-39" tabindex="-1"></a>    <span class="fu">find</span> <span class="va">${1}</span> <span class="at">-user</span> <span class="va">${USER}</span> <span class="at">-type</span> d <span class="at">-exec</span> nfs4_setfacl <span class="at">-a</span> <span class="st">&quot;A:gfdi:lieber_lcolladotor@cm.cluster:RWX&quot;</span> {} <span class="dt">\;</span></span>
-<span id="cb9-40"><a href="organizing-your-work.html#cb9-40" tabindex="-1"></a>    <span class="fu">find</span> <span class="va">${1}</span> <span class="at">-user</span> <span class="va">${USER}</span> <span class="at">-type</span> f <span class="at">-exec</span> nfs4_setfacl <span class="at">-a</span> <span class="st">&quot;A:g:lieber_lcolladotor@cm.cluster:RW&quot;</span> {} <span class="dt">\;</span></span>
-<span id="cb9-41"><a href="organizing-your-work.html#cb9-41" tabindex="-1"></a>    </span>
-<span id="cb9-42"><a href="organizing-your-work.html#cb9-42" tabindex="-1"></a>    <span class="bu">echo</span> <span class="st">&quot;&quot;</span> </span>
-<span id="cb9-43"><a href="organizing-your-work.html#cb9-43" tabindex="-1"></a>    <span class="bu">echo</span> <span class="st">&quot;**** Setting read (R) and execute (X) permissions for lieber ****&quot;</span></span>
-<span id="cb9-44"><a href="organizing-your-work.html#cb9-44" tabindex="-1"></a>    <span class="fu">sleep</span> 5</span>
-<span id="cb9-45"><a href="organizing-your-work.html#cb9-45" tabindex="-1"></a>    <span class="fu">date</span></span>
-<span id="cb9-46"><a href="organizing-your-work.html#cb9-46" tabindex="-1"></a>    <span class="fu">find</span> <span class="va">${1}</span> <span class="at">-user</span> <span class="va">${USER}</span> <span class="at">-type</span> d <span class="at">-exec</span> nfs4_setfacl <span class="at">-a</span> <span class="st">&quot;A:g:lieber@cm.cluster:RX&quot;</span> {} <span class="dt">\;</span></span>
-<span id="cb9-47"><a href="organizing-your-work.html#cb9-47" tabindex="-1"></a>    <span class="fu">find</span> <span class="va">${1}</span> <span class="at">-user</span> <span class="va">${USER}</span> <span class="at">-type</span> d <span class="at">-exec</span> nfs4_setfacl <span class="at">-a</span> <span class="st">&quot;A:gfdi:lieber@cm.cluster:RX&quot;</span> {} <span class="dt">\;</span></span>
-<span id="cb9-48"><a href="organizing-your-work.html#cb9-48" tabindex="-1"></a>    <span class="fu">find</span> <span class="va">${1}</span> <span class="at">-user</span> <span class="va">${USER}</span> <span class="at">-type</span> f <span class="at">-exec</span> nfs4_setfacl <span class="at">-a</span> <span class="st">&quot;A:g:lieber@cm.cluster:R&quot;</span> {} <span class="dt">\;</span></span>
-<span id="cb9-49"><a href="organizing-your-work.html#cb9-49" tabindex="-1"></a>    </span>
-<span id="cb9-50"><a href="organizing-your-work.html#cb9-50" tabindex="-1"></a>    <span class="bu">echo</span> <span class="st">&quot;&quot;</span> </span>
-<span id="cb9-51"><a href="organizing-your-work.html#cb9-51" tabindex="-1"></a>    <span class="bu">echo</span> <span class="st">&quot;**** Removing permissions for lieber_marmaypag ****&quot;</span></span>
-<span id="cb9-52"><a href="organizing-your-work.html#cb9-52" tabindex="-1"></a>    <span class="fu">sleep</span> 5</span>
-<span id="cb9-53"><a href="organizing-your-work.html#cb9-53" tabindex="-1"></a>    <span class="fu">date</span></span>
-<span id="cb9-54"><a href="organizing-your-work.html#cb9-54" tabindex="-1"></a>    <span class="fu">find</span> <span class="va">${1}</span> <span class="at">-user</span> <span class="va">${USER}</span> <span class="at">-type</span> d <span class="at">-exec</span> nfs4_setfacl <span class="at">-x</span> <span class="st">&quot;A:g:lieber_marmaypag@cm.cluster:rwaDxtcy&quot;</span> {} <span class="dt">\;</span></span>
-<span id="cb9-55"><a href="organizing-your-work.html#cb9-55" tabindex="-1"></a>    <span class="fu">find</span> <span class="va">${1}</span> <span class="at">-user</span> <span class="va">${USER}</span> <span class="at">-type</span> d <span class="at">-exec</span> nfs4_setfacl <span class="at">-x</span> <span class="st">&quot;A:gfdi:lieber_marmaypag@cm.cluster:rwaDxtcy&quot;</span> {} <span class="dt">\;</span></span>
-<span id="cb9-56"><a href="organizing-your-work.html#cb9-56" tabindex="-1"></a>    <span class="fu">find</span> <span class="va">${1}</span> <span class="at">-user</span> <span class="va">${USER}</span> <span class="at">-type</span> f <span class="at">-exec</span> nfs4_setfacl <span class="at">-x</span> <span class="st">&quot;A:g:lieber_marmaypag@cm.cluster:rwatcy&quot;</span> {} <span class="dt">\;</span></span>
-<span id="cb9-57"><a href="organizing-your-work.html#cb9-57" tabindex="-1"></a></span>
-<span id="cb9-58"><a href="organizing-your-work.html#cb9-58" tabindex="-1"></a>    <span class="fu">find</span> <span class="va">${1}</span> <span class="at">-user</span> <span class="va">${USER}</span> <span class="at">-type</span> d <span class="at">-exec</span> nfs4_setfacl <span class="at">-x</span> <span class="st">&quot;A:g:4218:rwaDxtcy&quot;</span> {} <span class="dt">\;</span></span>
-<span id="cb9-59"><a href="organizing-your-work.html#cb9-59" tabindex="-1"></a>    <span class="fu">find</span> <span class="va">${1}</span> <span class="at">-user</span> <span class="va">${USER}</span> <span class="at">-type</span> d <span class="at">-exec</span> nfs4_setfacl <span class="at">-x</span> <span class="st">&quot;A:gfdi:4218:rwaDxtcy&quot;</span> {} <span class="dt">\;</span></span>
-<span id="cb9-60"><a href="organizing-your-work.html#cb9-60" tabindex="-1"></a>    <span class="fu">find</span> <span class="va">${1}</span> <span class="at">-user</span> <span class="va">${USER}</span> <span class="at">-type</span> f <span class="at">-exec</span> nfs4_setfacl <span class="at">-x</span> <span class="st">&quot;A:g:4218:rwatcy&quot;</span> {} <span class="dt">\;</span></span>
-<span id="cb9-61"><a href="organizing-your-work.html#cb9-61" tabindex="-1"></a>    </span>
-<span id="cb9-62"><a href="organizing-your-work.html#cb9-62" tabindex="-1"></a>    <span class="co">## To move away from lieber_jaffe</span></span>
-<span id="cb9-63"><a href="organizing-your-work.html#cb9-63" tabindex="-1"></a>    <span class="bu">echo</span> <span class="st">&quot;&quot;</span></span>
-<span id="cb9-64"><a href="organizing-your-work.html#cb9-64" tabindex="-1"></a>    <span class="cf">if</span> <span class="fu">getent</span> group lieber_moods <span class="kw">|</span> <span class="fu">grep</span> <span class="at">-q</span> <span class="st">&quot;\b</span><span class="va">${USER}</span><span class="st">\b&quot;</span><span class="kw">;</span> <span class="cf">then</span></span>
-<span id="cb9-65"><a href="organizing-your-work.html#cb9-65" tabindex="-1"></a>        <span class="bu">echo</span> <span class="st">&quot;**** Running chgrp lieber_moods ****&quot;</span></span>
-<span id="cb9-66"><a href="organizing-your-work.html#cb9-66" tabindex="-1"></a>        <span class="fu">sleep</span> 5</span>
-<span id="cb9-67"><a href="organizing-your-work.html#cb9-67" tabindex="-1"></a>        <span class="fu">date</span></span>
-<span id="cb9-68"><a href="organizing-your-work.html#cb9-68" tabindex="-1"></a>        <span class="fu">chgrp</span> lieber_moods <span class="at">-R</span> <span class="va">${1}</span></span>
-<span id="cb9-69"><a href="organizing-your-work.html#cb9-69" tabindex="-1"></a>    <span class="cf">elif</span> <span class="fu">getent</span> group lieber_lcolladotor <span class="kw">|</span> <span class="fu">grep</span> <span class="at">-q</span> <span class="st">&quot;\b</span><span class="va">${USER}</span><span class="st">\b&quot;</span><span class="kw">;</span> <span class="cf">then</span></span>
-<span id="cb9-70"><a href="organizing-your-work.html#cb9-70" tabindex="-1"></a>        <span class="bu">echo</span> <span class="st">&quot;**** Running chgrp lieber_lcolladotor ****&quot;</span></span>
-<span id="cb9-71"><a href="organizing-your-work.html#cb9-71" tabindex="-1"></a>        <span class="fu">sleep</span> 5</span>
-<span id="cb9-72"><a href="organizing-your-work.html#cb9-72" tabindex="-1"></a>        <span class="fu">date</span></span>
-<span id="cb9-73"><a href="organizing-your-work.html#cb9-73" tabindex="-1"></a>        <span class="fu">chgrp</span> lieber_lcolladotor <span class="at">-R</span> <span class="va">${1}</span></span>
-<span id="cb9-74"><a href="organizing-your-work.html#cb9-74" tabindex="-1"></a>    <span class="cf">else</span></span>
-<span id="cb9-75"><a href="organizing-your-work.html#cb9-75" tabindex="-1"></a>        <span class="bu">echo</span> <span class="st">&quot;**** Skipping chgrp step ****&quot;</span></span>
-<span id="cb9-76"><a href="organizing-your-work.html#cb9-76" tabindex="-1"></a>    <span class="cf">fi</span></span>
-<span id="cb9-77"><a href="organizing-your-work.html#cb9-77" tabindex="-1"></a>    </span>
-<span id="cb9-78"><a href="organizing-your-work.html#cb9-78" tabindex="-1"></a>    <span class="co">## For setting the group sticky bit</span></span>
-<span id="cb9-79"><a href="organizing-your-work.html#cb9-79" tabindex="-1"></a>    <span class="bu">echo</span> <span class="st">&quot;&quot;</span></span>
-<span id="cb9-80"><a href="organizing-your-work.html#cb9-80" tabindex="-1"></a>    <span class="bu">echo</span> <span class="st">&quot;**** Setting the group sticky bit ****&quot;</span></span>
-<span id="cb9-81"><a href="organizing-your-work.html#cb9-81" tabindex="-1"></a>    <span class="fu">sleep</span> 5</span>
-<span id="cb9-82"><a href="organizing-your-work.html#cb9-82" tabindex="-1"></a>    <span class="fu">date</span></span>
-<span id="cb9-83"><a href="organizing-your-work.html#cb9-83" tabindex="-1"></a>    <span class="fu">find</span> <span class="va">${1}</span> <span class="at">-user</span> <span class="va">${USER}</span> <span class="at">-type</span> d <span class="kw">|</span> <span class="fu">xargs</span> chmod g+s</span>
-<span id="cb9-84"><a href="organizing-your-work.html#cb9-84" tabindex="-1"></a>    </span>
-<span id="cb9-85"><a href="organizing-your-work.html#cb9-85" tabindex="-1"></a>    <span class="co">## Check settings</span></span>
-<span id="cb9-86"><a href="organizing-your-work.html#cb9-86" tabindex="-1"></a>    <span class="bu">echo</span> <span class="st">&quot;&quot;</span></span>
-<span id="cb9-87"><a href="organizing-your-work.html#cb9-87" tabindex="-1"></a>    <span class="bu">echo</span> <span class="st">&quot;**** Checking the nfs4 (ACLs) settings ****&quot;</span></span>
-<span id="cb9-88"><a href="organizing-your-work.html#cb9-88" tabindex="-1"></a>    <span class="fu">sleep</span> 5</span>
-<span id="cb9-89"><a href="organizing-your-work.html#cb9-89" tabindex="-1"></a>    <span class="fu">date</span></span>
-<span id="cb9-90"><a href="organizing-your-work.html#cb9-90" tabindex="-1"></a>    <span class="ex">nfs4_getfacl</span> <span class="va">${1}</span></span>
-<span id="cb9-91"><a href="organizing-your-work.html#cb9-91" tabindex="-1"></a><span class="cf">else</span></span>
-<span id="cb9-92"><a href="organizing-your-work.html#cb9-92" tabindex="-1"></a>    <span class="bu">echo</span> <span class="st">&quot;**** This script can only work on a compute node. It does not work on a login node since it does not have access to the nfs4_setfacl and nfs4_getfacl commands.****&quot;</span></span>
-<span id="cb9-93"><a href="organizing-your-work.html#cb9-93" tabindex="-1"></a><span class="cf">fi</span></span></code></pre></div>
+<span id="cb9-3"><a href="organizing-your-work.html#cb9-3" tabindex="-1"></a><span class="co">## Usage: bash update_permissions_moods.sh /dcs04/lieber/yourTeam/someProject_LIBDcode/yourRepository</span></span>
+<span id="cb9-4"><a href="organizing-your-work.html#cb9-4" tabindex="-1"></a><span class="co">##</span></span>
+<span id="cb9-5"><a href="organizing-your-work.html#cb9-5" tabindex="-1"></a><span class="co">## This script walks the directory tree only once (find ... -exec ... {} +),</span></span>
+<span id="cb9-6"><a href="organizing-your-work.html#cb9-6" tabindex="-1"></a><span class="co">## as suggested by Jeffrey Tunison from JHPCE in November 2026, since /dcs04</span></span>
+<span id="cb9-7"><a href="organizing-your-work.html#cb9-7" tabindex="-1"></a><span class="co">## is often busy and slow. Each file or directory gets all its ACL entries in a</span></span>
+<span id="cb9-8"><a href="organizing-your-work.html#cb9-8" tabindex="-1"></a><span class="co">## single nfs4_setfacl call. Adding an ACL entry that already exists does not</span></span>
+<span id="cb9-9"><a href="organizing-your-work.html#cb9-9" tabindex="-1"></a><span class="co">## duplicate it, so you can re-run this script safely.</span></span>
+<span id="cb9-10"><a href="organizing-your-work.html#cb9-10" tabindex="-1"></a></span>
+<span id="cb9-11"><a href="organizing-your-work.html#cb9-11" tabindex="-1"></a><span class="cf">if</span> <span class="kw">[[</span> <span class="va">$#</span> <span class="ot">-ne</span> 1 <span class="kw">||</span> <span class="ot">!</span> <span class="ot">-d</span> <span class="st">&quot;</span><span class="va">$1</span><span class="st">&quot;</span> <span class="kw">]];</span> <span class="cf">then</span></span>
+<span id="cb9-12"><a href="organizing-your-work.html#cb9-12" tabindex="-1"></a>    <span class="bu">echo</span> <span class="st">&quot;Usage: bash update_permissions_moods.sh /path/to/a/directory&quot;</span></span>
+<span id="cb9-13"><a href="organizing-your-work.html#cb9-13" tabindex="-1"></a>    <span class="bu">echo</span> <span class="st">&quot;It needs exactly one existing directory. Exiting...&quot;</span></span>
+<span id="cb9-14"><a href="organizing-your-work.html#cb9-14" tabindex="-1"></a>    <span class="bu">exit</span> 1</span>
+<span id="cb9-15"><a href="organizing-your-work.html#cb9-15" tabindex="-1"></a><span class="cf">fi</span></span>
+<span id="cb9-16"><a href="organizing-your-work.html#cb9-16" tabindex="-1"></a></span>
+<span id="cb9-17"><a href="organizing-your-work.html#cb9-17" tabindex="-1"></a><span class="bu">echo</span> <span class="st">&quot;**** Updating permissions for </span><span class="va">$1</span><span class="st"> ****&quot;</span></span>
+<span id="cb9-18"><a href="organizing-your-work.html#cb9-18" tabindex="-1"></a><span class="fu">date</span></span>
+<span id="cb9-19"><a href="organizing-your-work.html#cb9-19" tabindex="-1"></a><span class="bu">echo</span> <span class="st">&quot;&quot;</span></span>
+<span id="cb9-20"><a href="organizing-your-work.html#cb9-20" tabindex="-1"></a></span>
+<span id="cb9-21"><a href="organizing-your-work.html#cb9-21" tabindex="-1"></a><span class="co">## $HOSTNAME is inherited from the login node when using srun, so we check for</span></span>
+<span id="cb9-22"><a href="organizing-your-work.html#cb9-22" tabindex="-1"></a><span class="co">## the nfs4_setfacl command instead</span></span>
+<span id="cb9-23"><a href="organizing-your-work.html#cb9-23" tabindex="-1"></a><span class="cf">if</span> <span class="ot">! </span><span class="bu">command</span> <span class="at">-v</span> nfs4_setfacl <span class="op">&gt;</span> /dev/null<span class="kw">;</span> <span class="cf">then</span></span>
+<span id="cb9-24"><a href="organizing-your-work.html#cb9-24" tabindex="-1"></a>    <span class="bu">echo</span> <span class="st">&quot;**** This script can only work on a compute node. It does not work on a login node since it does not have access to the nfs4_setfacl and nfs4_getfacl commands.****&quot;</span></span>
+<span id="cb9-25"><a href="organizing-your-work.html#cb9-25" tabindex="-1"></a>    <span class="bu">exit</span> 1</span>
+<span id="cb9-26"><a href="organizing-your-work.html#cb9-26" tabindex="-1"></a><span class="cf">fi</span></span>
+<span id="cb9-27"><a href="organizing-your-work.html#cb9-27" tabindex="-1"></a></span>
+<span id="cb9-28"><a href="organizing-your-work.html#cb9-28" tabindex="-1"></a><span class="bu">echo</span> <span class="st">&quot;**** Note that only files and directories that you are the owner of are changed.&quot;</span></span>
+<span id="cb9-29"><a href="organizing-your-work.html#cb9-29" tabindex="-1"></a><span class="bu">echo</span> <span class="st">&quot;You will need to re-run this script anytime you upload files to JHPCE through Cyberduck / WinSCP, or copy them with &#39;rsync -a&#39; or &#39;cp -p&#39;, as they break the ACLs.&quot;</span></span>
+<span id="cb9-30"><a href="organizing-your-work.html#cb9-30" tabindex="-1"></a><span class="bu">echo</span> <span class="st">&quot;Every new team member on a given project will likely also need to run this script once.&quot;</span></span>
+<span id="cb9-31"><a href="organizing-your-work.html#cb9-31" tabindex="-1"></a><span class="bu">echo</span> <span class="st">&quot;&quot;</span></span>
+<span id="cb9-32"><a href="organizing-your-work.html#cb9-32" tabindex="-1"></a><span class="bu">echo</span> <span class="st">&quot;For more details about setting permissions at JHPCE using ACLs, please check https://lcolladotor.github.io/bioc_team_ds/organizing-your-work.html#setting-jhpce-file-permissions.&quot;</span></span>
+<span id="cb9-33"><a href="organizing-your-work.html#cb9-33" tabindex="-1"></a><span class="bu">echo</span> <span class="st">&quot;&quot;</span></span>
+<span id="cb9-34"><a href="organizing-your-work.html#cb9-34" tabindex="-1"></a><span class="bu">echo</span> <span class="st">&quot;This message will be displayed for 90 seconds before the script proceeds.&quot;</span></span>
+<span id="cb9-35"><a href="organizing-your-work.html#cb9-35" tabindex="-1"></a><span class="bu">echo</span> <span class="st">&quot;That way you will have time enough to read it and/or copy it.&quot;</span></span>
+<span id="cb9-36"><a href="organizing-your-work.html#cb9-36" tabindex="-1"></a><span class="fu">sleep</span> 90</span>
+<span id="cb9-37"><a href="organizing-your-work.html#cb9-37" tabindex="-1"></a></span>
+<span id="cb9-38"><a href="organizing-your-work.html#cb9-38" tabindex="-1"></a><span class="co">## User groups with read (R), write (W), and execute (X) permissions</span></span>
+<span id="cb9-39"><a href="organizing-your-work.html#cb9-39" tabindex="-1"></a><span class="va">RWX_GROUPS</span><span class="op">=</span><span class="st">&quot;lieber_moods lieber_lcolladotor&quot;</span></span>
+<span id="cb9-40"><a href="organizing-your-work.html#cb9-40" tabindex="-1"></a><span class="co">## User groups with read (R) and execute (X) permissions</span></span>
+<span id="cb9-41"><a href="organizing-your-work.html#cb9-41" tabindex="-1"></a><span class="va">RX_GROUPS</span><span class="op">=</span><span class="st">&quot;lieber&quot;</span></span>
+<span id="cb9-42"><a href="organizing-your-work.html#cb9-42" tabindex="-1"></a></span>
+<span id="cb9-43"><a href="organizing-your-work.html#cb9-43" tabindex="-1"></a><span class="co">## Directories get access (A:g) and inheritable (A:gfdi) ACL entries, while</span></span>
+<span id="cb9-44"><a href="organizing-your-work.html#cb9-44" tabindex="-1"></a><span class="co">## files only get access entries</span></span>
+<span id="cb9-45"><a href="organizing-your-work.html#cb9-45" tabindex="-1"></a><span class="va">DIR_ACES</span><span class="op">=</span><span class="st">&quot;&quot;</span></span>
+<span id="cb9-46"><a href="organizing-your-work.html#cb9-46" tabindex="-1"></a><span class="va">FILE_ACES</span><span class="op">=</span><span class="st">&quot;&quot;</span></span>
+<span id="cb9-47"><a href="organizing-your-work.html#cb9-47" tabindex="-1"></a><span class="cf">for</span> group <span class="kw">in</span> <span class="va">${RWX_GROUPS}</span><span class="kw">;</span> <span class="cf">do</span></span>
+<span id="cb9-48"><a href="organizing-your-work.html#cb9-48" tabindex="-1"></a>    <span class="va">DIR_ACES</span><span class="op">=</span><span class="st">&quot;</span><span class="va">${DIR_ACES</span><span class="op">:+</span><span class="va">${DIR_ACES}</span>,<span class="va">}</span><span class="st">A:g:</span><span class="va">${group}</span><span class="st">@cm.cluster:RWX,A:gfdi:</span><span class="va">${group}</span><span class="st">@cm.cluster:RWX&quot;</span></span>
+<span id="cb9-49"><a href="organizing-your-work.html#cb9-49" tabindex="-1"></a>    <span class="va">FILE_ACES</span><span class="op">=</span><span class="st">&quot;</span><span class="va">${FILE_ACES</span><span class="op">:+</span><span class="va">${FILE_ACES}</span>,<span class="va">}</span><span class="st">A:g:</span><span class="va">${group}</span><span class="st">@cm.cluster:RW&quot;</span></span>
+<span id="cb9-50"><a href="organizing-your-work.html#cb9-50" tabindex="-1"></a><span class="cf">done</span></span>
+<span id="cb9-51"><a href="organizing-your-work.html#cb9-51" tabindex="-1"></a><span class="cf">for</span> group <span class="kw">in</span> <span class="va">${RX_GROUPS}</span><span class="kw">;</span> <span class="cf">do</span></span>
+<span id="cb9-52"><a href="organizing-your-work.html#cb9-52" tabindex="-1"></a>    <span class="va">DIR_ACES</span><span class="op">=</span><span class="st">&quot;</span><span class="va">${DIR_ACES}</span><span class="st">,A:g:</span><span class="va">${group}</span><span class="st">@cm.cluster:RX,A:gfdi:</span><span class="va">${group}</span><span class="st">@cm.cluster:RX&quot;</span></span>
+<span id="cb9-53"><a href="organizing-your-work.html#cb9-53" tabindex="-1"></a>    <span class="va">FILE_ACES</span><span class="op">=</span><span class="st">&quot;</span><span class="va">${FILE_ACES}</span><span class="st">,A:g:</span><span class="va">${group}</span><span class="st">@cm.cluster:R&quot;</span></span>
+<span id="cb9-54"><a href="organizing-your-work.html#cb9-54" tabindex="-1"></a><span class="cf">done</span></span>
+<span id="cb9-55"><a href="organizing-your-work.html#cb9-55" tabindex="-1"></a></span>
+<span id="cb9-56"><a href="organizing-your-work.html#cb9-56" tabindex="-1"></a><span class="co">## ACL entries to remove: lieber_marmaypag, by name and by group ID (4218)</span></span>
+<span id="cb9-57"><a href="organizing-your-work.html#cb9-57" tabindex="-1"></a><span class="va">DIR_ACES_REMOVE</span><span class="op">=</span><span class="st">&quot;A:g:lieber_marmaypag@cm.cluster:rwaDxtcy,A:gfdi:lieber_marmaypag@cm.cluster:rwaDxtcy,A:g:4218:rwaDxtcy,A:gfdi:4218:rwaDxtcy&quot;</span></span>
+<span id="cb9-58"><a href="organizing-your-work.html#cb9-58" tabindex="-1"></a><span class="va">FILE_ACES_REMOVE</span><span class="op">=</span><span class="st">&quot;A:g:lieber_marmaypag@cm.cluster:rwatcy,A:g:4218:rwatcy&quot;</span></span>
+<span id="cb9-59"><a href="organizing-your-work.html#cb9-59" tabindex="-1"></a></span>
+<span id="cb9-60"><a href="organizing-your-work.html#cb9-60" tabindex="-1"></a><span class="co">## To move away from lieber_jaffe: use the first of these groups you belong to</span></span>
+<span id="cb9-61"><a href="organizing-your-work.html#cb9-61" tabindex="-1"></a><span class="va">GROUP_OWNER</span><span class="op">=</span><span class="st">&quot;&quot;</span></span>
+<span id="cb9-62"><a href="organizing-your-work.html#cb9-62" tabindex="-1"></a><span class="cf">for</span> group <span class="kw">in</span> lieber_moods lieber_lcolladotor<span class="kw">;</span> <span class="cf">do</span></span>
+<span id="cb9-63"><a href="organizing-your-work.html#cb9-63" tabindex="-1"></a>    <span class="cf">if</span> <span class="fu">getent</span> group <span class="st">&quot;</span><span class="va">${group}</span><span class="st">&quot;</span> <span class="kw">|</span> <span class="fu">grep</span> <span class="at">-q</span> <span class="st">&quot;\b</span><span class="va">${USER}</span><span class="st">\b&quot;</span><span class="kw">;</span> <span class="cf">then</span></span>
+<span id="cb9-64"><a href="organizing-your-work.html#cb9-64" tabindex="-1"></a>        <span class="va">GROUP_OWNER</span><span class="op">=</span><span class="st">&quot;</span><span class="va">${group}</span><span class="st">&quot;</span></span>
+<span id="cb9-65"><a href="organizing-your-work.html#cb9-65" tabindex="-1"></a>        <span class="cf">break</span></span>
+<span id="cb9-66"><a href="organizing-your-work.html#cb9-66" tabindex="-1"></a>    <span class="cf">fi</span></span>
+<span id="cb9-67"><a href="organizing-your-work.html#cb9-67" tabindex="-1"></a><span class="cf">done</span></span>
+<span id="cb9-68"><a href="organizing-your-work.html#cb9-68" tabindex="-1"></a><span class="bu">export</span> <span class="va">DIR_ACES</span> <span class="va">FILE_ACES</span> <span class="va">DIR_ACES_REMOVE</span> <span class="va">FILE_ACES_REMOVE</span> <span class="va">GROUP_OWNER</span></span>
+<span id="cb9-69"><a href="organizing-your-work.html#cb9-69" tabindex="-1"></a></span>
+<span id="cb9-70"><a href="organizing-your-work.html#cb9-70" tabindex="-1"></a><span class="bu">echo</span> <span class="st">&quot;&quot;</span></span>
+<span id="cb9-71"><a href="organizing-your-work.html#cb9-71" tabindex="-1"></a><span class="bu">echo</span> <span class="st">&quot;**** Setting the ACLs for </span><span class="va">${RWX_GROUPS}</span><span class="st"> </span><span class="va">${RX_GROUPS}</span><span class="st">, removing them for lieber_marmaypag, the group (</span><span class="va">${GROUP_OWNER</span><span class="op">:-</span>unchanged<span class="va">}</span><span class="st">), and the group sticky bit ****&quot;</span></span>
+<span id="cb9-72"><a href="organizing-your-work.html#cb9-72" tabindex="-1"></a><span class="fu">date</span></span>
+<span id="cb9-73"><a href="organizing-your-work.html#cb9-73" tabindex="-1"></a><span class="co">## Symbolic links are skipped: their permissions do not matter and broken ones</span></span>
+<span id="cb9-74"><a href="organizing-your-work.html#cb9-74" tabindex="-1"></a><span class="co">## only produce errors</span></span>
+<span id="cb9-75"><a href="organizing-your-work.html#cb9-75" tabindex="-1"></a><span class="fu">find</span> <span class="st">&quot;</span><span class="va">$1</span><span class="st">&quot;</span> <span class="at">-user</span> <span class="st">&quot;</span><span class="va">${USER}</span><span class="st">&quot;</span> ! <span class="at">-type</span> l <span class="at">-exec</span> sh <span class="at">-c</span> <span class="st">&#39;</span></span>
+<span id="cb9-76"><a href="organizing-your-work.html#cb9-76" tabindex="-1"></a><span class="st">    ## chgrp goes first since changing the group clears the group sticky bit</span></span>
+<span id="cb9-77"><a href="organizing-your-work.html#cb9-77" tabindex="-1"></a><span class="st">    if [ -n &quot;${GROUP_OWNER}&quot; ]; then</span></span>
+<span id="cb9-78"><a href="organizing-your-work.html#cb9-78" tabindex="-1"></a><span class="st">        chgrp &quot;${GROUP_OWNER}&quot; &quot;$@&quot;</span></span>
+<span id="cb9-79"><a href="organizing-your-work.html#cb9-79" tabindex="-1"></a><span class="st">    fi</span></span>
+<span id="cb9-80"><a href="organizing-your-work.html#cb9-80" tabindex="-1"></a><span class="st">    for item; do</span></span>
+<span id="cb9-81"><a href="organizing-your-work.html#cb9-81" tabindex="-1"></a><span class="st">        ## Removing entries that are not there prints an error, so we hide it</span></span>
+<span id="cb9-82"><a href="organizing-your-work.html#cb9-82" tabindex="-1"></a><span class="st">        if [ -d &quot;$item&quot; ]; then</span></span>
+<span id="cb9-83"><a href="organizing-your-work.html#cb9-83" tabindex="-1"></a><span class="st">            nfs4_setfacl -x &quot;${DIR_ACES_REMOVE}&quot; &quot;$item&quot; 2&gt; /dev/null</span></span>
+<span id="cb9-84"><a href="organizing-your-work.html#cb9-84" tabindex="-1"></a><span class="st">            nfs4_setfacl -a &quot;${DIR_ACES}&quot; &quot;$item&quot;</span></span>
+<span id="cb9-85"><a href="organizing-your-work.html#cb9-85" tabindex="-1"></a><span class="st">            chmod g+s &quot;$item&quot;</span></span>
+<span id="cb9-86"><a href="organizing-your-work.html#cb9-86" tabindex="-1"></a><span class="st">        else</span></span>
+<span id="cb9-87"><a href="organizing-your-work.html#cb9-87" tabindex="-1"></a><span class="st">            nfs4_setfacl -x &quot;${FILE_ACES_REMOVE}&quot; &quot;$item&quot; 2&gt; /dev/null</span></span>
+<span id="cb9-88"><a href="organizing-your-work.html#cb9-88" tabindex="-1"></a><span class="st">            nfs4_setfacl -a &quot;${FILE_ACES}&quot; &quot;$item&quot;</span></span>
+<span id="cb9-89"><a href="organizing-your-work.html#cb9-89" tabindex="-1"></a><span class="st">        fi</span></span>
+<span id="cb9-90"><a href="organizing-your-work.html#cb9-90" tabindex="-1"></a><span class="st">    done</span></span>
+<span id="cb9-91"><a href="organizing-your-work.html#cb9-91" tabindex="-1"></a><span class="st">&#39;</span> sh {} +</span>
+<span id="cb9-92"><a href="organizing-your-work.html#cb9-92" tabindex="-1"></a></span>
+<span id="cb9-93"><a href="organizing-your-work.html#cb9-93" tabindex="-1"></a><span class="co">## Check settings</span></span>
+<span id="cb9-94"><a href="organizing-your-work.html#cb9-94" tabindex="-1"></a><span class="bu">echo</span> <span class="st">&quot;&quot;</span></span>
+<span id="cb9-95"><a href="organizing-your-work.html#cb9-95" tabindex="-1"></a><span class="bu">echo</span> <span class="st">&quot;**** Checking the nfs4 (ACLs) settings ****&quot;</span></span>
+<span id="cb9-96"><a href="organizing-your-work.html#cb9-96" tabindex="-1"></a><span class="fu">date</span></span>
+<span id="cb9-97"><a href="organizing-your-work.html#cb9-97" tabindex="-1"></a><span class="ex">nfs4_getfacl</span> <span class="st">&quot;</span><span class="va">$1</span><span class="st">&quot;</span></span></code></pre></div>
 </div>
 </div>
 </div>
