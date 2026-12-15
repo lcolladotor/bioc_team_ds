@@ -145,10 +145,12 @@ jobs:
           key: ${{ matrix.config.os }}-${{ runner.arch }}-${{ matrix.config.r }}-${{ matrix.config.bioc }}-${{ env.cache-version }}-${{ github.run_id }}
           restore-keys: ${{ matrix.config.os }}-${{ runner.arch }}-${{ matrix.config.r }}-${{ matrix.config.bioc }}-${{ env.cache-version }}-
 
+      ## The Bioconductor docker images do not always include remotes, so
+      ## install BiocManager without it
       - name: Install BiocManager
         run: |
           message(paste('****', Sys.time(), 'installing BiocManager ****'))
-          remotes::install_cran("BiocManager")
+          install.packages("BiocManager")
         shell: Rscript {0}
 
       - name: Set BiocVersion
@@ -160,7 +162,13 @@ jobs:
         run: |
           ## For building the website & getting the R session info
           ## Edit as necessary with other packages in the future
-          BiocManager::install(c("bookdown", "sessioninfo", "BiocStyle"), ask = FALSE)
+          pkgs <- c("bookdown", "sessioninfo", "BiocStyle")
+          BiocManager::install(pkgs, ask = FALSE, update = TRUE)
+          ## Fail early if a package could not be installed
+          missing <- pkgs[!vapply(pkgs, requireNamespace, logical(1), quietly = TRUE)]
+          if (length(missing) > 0) {
+              stop("These R packages could not be installed: ", paste(missing, collapse = ", "))
+          }
         shell: Rscript {0}
 
       - name: Session info
